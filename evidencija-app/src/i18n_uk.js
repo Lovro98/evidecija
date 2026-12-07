@@ -1072,4 +1072,10 @@ export const TR_UK = {
  "✏️ Brzi unos": "✏️ Швидке заповнення",
  "Upiši i pritisni Enter ili ✓ — radnik nestaje s popisa.": "Введіть і натисніть Enter або ✓ — працівник зникне зі списку.",
  "npr. pokojská, kuchyň": "напр. покоївка, кухня",
+ "Vrati na prošli mjesec": "Повернутися до минулого місяця",
+ "natrag": "назад",
+ "Sati (mjesec još traje)": "Години (місяць ще триває)",
+ "upisuje se početkom idućeg mjeseca": "вносяться на початку наступного місяця",
+ "od mjeseca prije": "від попереднього місяця",
+ "nepotpuno — {0} objekata bez cijene": "неповно — {0} об'єктів без ціни",
 };

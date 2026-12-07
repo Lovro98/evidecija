@@ -2265,7 +2265,10 @@ function MoreTab({ data, admin, recruiter, t, lang, setLang, goTab, openPanel, o
 // vrh početnog ekrana: pozdrav, glavne brojke, brze radnje (ili prvi koraci za novu firmu)
 function HomeTop({ data, admin, profile, goTab, openPanel, wide }) {
   const nowMk = curMonth();
-  const [mk, setMk] = useState(nowMk);
+  // sati se upisuju jednom mjesečno za prošli mjesec → početna uvijek otvara prošli mjesec
+  const homeMk = prevMonthKey(nowMk);
+  const [mk, setMk] = useState(homeMk);
+  const isHome = mk === homeMk;
   const shiftMonth = (d) => { const [y, m] = mk.split("-").map(Number); const t = new Date(y, m - 1 + d, 1); setMk(`${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}`); };
   const pk = prevMonthKey(mk);
   const isNow = mk === nowMk;
@@ -2294,6 +2297,9 @@ function HomeTop({ data, admin, profile, goTab, openPanel, wide }) {
   const urgent = warns.filter((w) => w.past).length;
   let profit = 0, rev = 0;
   if (admin) data.objects.forEach((o) => { const p = objMonthProfit(data, o, mk); profit += p.profitKc; rev += p.revKc; });
+  // objekti sa satima u tom mjesecu, a bez cijene naplate → dobit nije potpuna
+  const noPriceN = admin ? data.objects.filter((o) => !(o.billRate > 0) && !(data.positionBilling || []).some((pb) => pb.objectId === o.id)
+    && monthLogs.some((l) => l.objectId === o.id)).length : 0;
   const hr = new Date().getHours();
   const hello = hr < 11 ? tr("Dobro jutro") : hr < 18 ? tr("Dobar dan") : tr("Dobra večer");
   const first = (profile?.name || "").split(" ")[0];
@@ -2322,8 +2328,8 @@ function HomeTop({ data, admin, profile, goTab, openPanel, wide }) {
         <div style={{ fontSize: 25, fontWeight: 800, lineHeight: 1.2 }}>{hello}{first ? `, ${first}` : ""}</div>
         <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 12 }}>
           <button onClick={() => shiftMonth(-1)} aria-label={tr("Prethodni mjesec")} style={{ width: 44, height: 40, borderRadius: 12, border: "none", background: "rgba(255,255,255,.12)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}><Ico name="back" size={20} /></button>
-          <button onClick={() => setMk(nowMk)} title={tr("Vrati na ovaj mjesec")} style={{ flex: "0 1 auto", minWidth: 150, height: 40, borderRadius: 12, border: "none", background: isNow ? "rgba(255,255,255,.12)" : S.rose, color: isNow ? "#fff" : S.deep, fontWeight: 800, fontSize: 14.5, padding: "0 14px", cursor: "pointer" }}>
-            {mName(selM - 1)} {selY}.{!isNow && <span style={{ fontWeight: 700, fontSize: 12 }}> · {tr("natrag na danas")}</span>}
+          <button onClick={() => setMk(homeMk)} title={tr("Vrati na prošli mjesec")} style={{ flex: "0 1 auto", minWidth: 150, height: 40, borderRadius: 12, border: "none", background: isHome ? "rgba(255,255,255,.12)" : S.rose, color: isHome ? "#fff" : S.deep, fontWeight: 800, fontSize: 14.5, padding: "0 14px", cursor: "pointer" }}>
+            {mName(selM - 1)} {selY}.{!isHome && <span style={{ fontWeight: 700, fontSize: 12 }}> · {tr("natrag")}</span>}
           </button>
           <button onClick={() => shiftMonth(1)} aria-label={tr("Sljedeći mjesec")} disabled={isNow} style={{ width: 44, height: 40, borderRadius: 12, border: "none", background: "rgba(255,255,255,.12)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", cursor: isNow ? "default" : "pointer", opacity: isNow ? 0.35 : 1 }}><Ico name="chevron" size={20} /></button>
         </div>
@@ -2350,8 +2356,8 @@ function HomeTop({ data, admin, profile, goTab, openPanel, wide }) {
         </div>
       ) : (
         <div key={mk} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} style={{ margin: "-40px 0 0", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
-          {tile(isNow ? tr("Sati ovaj mjesec") : tr("Sati"), fmtH(hNow), pct == null ? null : `${pct >= 0 ? "+" : ""}${pct} % ${tr("od prošlog mjeseca")}`)}
-          {admin ? tile(isNow ? tr("Dobit ovaj mjesec") : tr("Dobit"), czk(round2(profit)), rev > 0 ? `${tr("marža")} ${Math.round((profit / rev) * 100)} %` : null)
+          {tile(isNow ? tr("Sati (mjesec još traje)") : tr("Sati"), fmtH(hNow), isNow ? tr("upisuje se početkom idućeg mjeseca") : pct == null ? null : `${pct >= 0 ? "+" : ""}${pct} % ${tr("od mjeseca prije")}`)}
+          {admin ? tile(tr("Dobit"), czk(round2(profit)), noPriceN > 0 ? `⚠️ ${tr("nepotpuno — {0} objekata bez cijene", noPriceN)}` : rev > 0 ? `${tr("marža")} ${Math.round((profit / rev) * 100)} %` : null, noPriceN > 0)
             : tile(tr("Hoteli"), String(usedObjects || activeObjects.length), null)}
           {tile(isNow ? tr("Aktivni radnici") : tr("Radilo radnika"), String(monthWorkers), `${tr("u")} ${usedObjects} ${tr("hotela")}`)}
           {tile(tr("Treba riješiti"), String(todo), urgent ? `${urgent} ${tr("hitno")}` : null, todo > 0)}

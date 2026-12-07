@@ -1046,4 +1046,10 @@ export const TR_CS = {
  "✏️ Brzi unos": "✏️ Rychlé doplnění",
  "Upiši i pritisni Enter ili ✓ — radnik nestaje s popisa.": "Zadejte a stiskněte Enter nebo ✓ — pracovník zmizí ze seznamu.",
  "npr. pokojská, kuchyň": "např. pokojská, kuchyň",
+ "Vrati na prošli mjesec": "Zpět na minulý měsíc",
+ "natrag": "zpět",
+ "Sati (mjesec još traje)": "Hodiny (měsíc ještě běží)",
+ "upisuje se početkom idućeg mjeseca": "zapisuje se začátkem dalšího měsíce",
+ "od mjeseca prije": "oproti předchozímu měsíci",
+ "nepotpuno — {0} objekata bez cijene": "neúplné — {0} objektů bez ceny",
 };
