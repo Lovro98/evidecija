@@ -808,6 +808,28 @@ async function syncSelfPayDeduction(data, w, mo, total, lastDay, uid) {
   if (error) throw error;
 }
 
+// PDF (pdf.js) zna razbiti slovo s kvačicom u zasebnu "riječ": "BIL Á K", "LANGEROV Á", "DMYTRY Š YNA"
+// → samostalno slovo s dijakritikom lijepi se na prethodnu riječ, a i na iduću ako je ona dio prezimena (VELIKA slova)
+const PDF_ACC = "ÁČĎÉĚÍŇÓŘŠŤÚŮÝŽáčďéěíňóřšťúůýž";
+function fixPdfName(name) {
+  const t = String(name || "").trim().split(/\s+/).filter(Boolean);
+  const out = [];
+  for (let i = 0; i < t.length; i++) {
+    const w = t[i];
+    if (w.length === 1 && PDF_ACC.includes(w) && out.length) {
+      out[out.length - 1] += w;
+      const nx = t[i + 1];
+      if (nx && nx === nx.toUpperCase() && /\p{L}/u.test(nx)) { out[out.length - 1] += nx; i++; }
+      continue;
+    }
+    out.push(w);
+  }
+  return out.join(" ");
+}
+// ručno odabrani parovi "ime s pásky → radnik" iz uvoza Mzdy (pamte se za iduće mjesece)
+const MZDY_ALIAS_KEY = "evidencija_mzdy_alias";
+const mzdyAliasKey = (name) => plainTokens(fixPdfName(name)).sort().join(" ");
+
 function matchWorkerFuzzy(workers, rawName) {
   const exact = findWorkerByName(workers, rawName);
   if (exact) return exact;
@@ -11208,7 +11230,7 @@ function ReportTab({ data, api, admin, onOpenWorker }) {
         else if (type === "prikazy") { prikazy = parseMzdyPrikazy(lines); docs.push(`${f.name}: příkazy k úhradě`); }
         else {
           const list = parseMzdyPasky(lines);
-          list.forEach((p) => { const k = normName(p.name) + "|" + (p.firm || DEFAULT_FIRM).toLowerCase(); people.set(k, { ...p, corrected: people.has(k) }); });
+          list.forEach((p0) => { const p = { ...p0, name: fixPdfName(p0.name) }; const k = normName(p.name) + "|" + (p.firm || DEFAULT_FIRM).toLowerCase(); people.set(k, { ...p, corrected: people.has(k) }); });
           docs.push(`${f.name}: ${list.length} pásky${/oprav/i.test(f.name) ? " (oprava)" : ""}`);
         }
       }
@@ -11218,11 +11240,13 @@ function ReportTab({ data, api, admin, onOpenWorker }) {
       const mo = Object.entries(monthCounts).sort((a, b) => b[1] - a[1])[0][0];
       const officeWs = (data.office && data.office.workers) || [];
       const selfWs = ((data.selfPay && data.selfPay.workers) || []).filter((w) => !w.archived);
+      const aliases = lsGet(MZDY_ALIAS_KEY, {});
+      const byAlias = (list, name) => { const id = aliases[mzdyAliasKey(name)]; return id ? list.find((w) => w.id === id) || null : null; };
       const rows = [...people.values()].map((p) => {
-        const sw = matchWorkerFuzzy(selfWs, p.name);
+        const sw = byAlias(selfWs, p.name) || (byAlias(data.workers, p.name) || byAlias(officeWs, p.name) ? null : matchWorkerFuzzy(selfWs, p.name));
         if (sw) return mzdySelfRow(data, sw, p, mo);
-        const hw = matchWorkerFuzzy(data.workers, p.name);
-        const ow = hw ? null : matchWorkerFuzzy(officeWs, p.name);
+        const hw = byAlias(data.workers, p.name) || (byAlias(officeWs, p.name) ? null : matchWorkerFuzzy(data.workers, p.name));
+        const ow = hw ? null : (byAlias(officeWs, p.name) || matchWorkerFuzzy(officeWs, p.name));
         if (ow) return mzdyOfficeRow(data, ow, p, mo);
         const w = hw;
         const cur = w ? wCur(w) : "CZK";
@@ -11264,7 +11288,8 @@ function ReportTab({ data, api, admin, onOpenWorker }) {
     const lastDay = `${mo}-${String(new Date(yy, mm, 0).getDate()).padStart(2, "0")}`;
     const nextMonth20 = (() => { const d = new Date(yy, mm, 20); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-20`; })();
     const rows = mzdyReview.rows.filter((r) => r.include && r.workerId && !r.locked);
-    const missing = mzdyReview.rows.filter((r) => !r.workerId).map((r) => r.rawName);
+    const missing = [...new Set(mzdyReview.rows.filter((r) => !r.workerId).map((r) => fixPdfName(r.rawName)))];
+    { const al = lsGet(MZDY_ALIAS_KEY, {}); mzdyReview.rows.forEach((r) => { if (r.workerId) al[mzdyAliasKey(r.rawName)] = r.workerId; }); lsSet(MZDY_ALIAS_KEY, al); }
     if (!rows.length && !(mzdyReview.addReminders && mzdyReview.prikazy.length) && !(mzdyReview.remindMissing && missing.length)) { setMzdyErr(tr("Ništa nije odabrano za spremanje.")); return; }
     setMzdyBusy(true); setMzdyErr("");
     const uid = api.uid();
@@ -11319,8 +11344,18 @@ function ReportTab({ data, api, admin, onOpenWorker }) {
       }
       // radnici koji imaju pásku, a nema ih u aplikaciji → podsjetnik
       if (mzdyReview.remindMissing && missing.length) {
-        const text = `Mzdy ${String(mm).padStart(2, "0")}/${yy}: nema u aplikaciji (dodaj radnika) – ${missing.join(", ")}`;
-        if (!(data.reminders || []).some((x) => x.text === text)) {
+        // jedan podsjetnik po mjesecu: ako već postoji otvoren, zamijeni mu popis (bez duplikata)
+        const head = `Mzdy ${String(mm).padStart(2, "0")}/${yy}: nema u aplikaciji`;
+        const text = `${head} (${missing.length}) – ${missing.sort((a, b) => a.localeCompare(b, "hr")).join(", ")}`;
+        const open = (data.reminders || []).filter((x) => !x.done && (x.text || "").startsWith(head));
+        if (open.length) {
+          const { error } = await supabase.from("reminders").update({ text }).eq("id", open[0].id);
+          if (error) throw error;
+          if (open.length > 1) {
+            const { error: e2 } = await supabase.from("reminders").update({ deleted_at: new Date().toISOString() }).in("id", open.slice(1).map((x) => x.id));
+            if (e2) throw e2;
+          }
+        } else {
           const { error } = await supabase.from("reminders").insert({ text, due_date: todayISO(), created_by: uid });
           if (error) throw error;
         }
