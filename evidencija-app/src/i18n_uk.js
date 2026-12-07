@@ -1078,4 +1078,10 @@ export const TR_UK = {
  "upisuje se početkom idućeg mjeseca": "вносяться на початку наступного місяця",
  "od mjeseca prije": "від попереднього місяця",
  "nepotpuno — {0} objekata bez cijene": "неповно — {0} об'єктів без ціни",
+ "prikaži više": "показати більше",
+ "prikaži manje": "показати менше",
+ "Točno": "Правильно",
+ "Sati su točni — ne upozoravaj više": "Години правильні — більше не попереджати",
+ "cijena / h": "ціна / год",
+ "po satu": "за годину",
 };

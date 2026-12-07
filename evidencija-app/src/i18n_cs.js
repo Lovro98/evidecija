@@ -1052,4 +1052,10 @@ export const TR_CS = {
  "upisuje se početkom idućeg mjeseca": "zapisuje se začátkem dalšího měsíce",
  "od mjeseca prije": "oproti předchozímu měsíci",
  "nepotpuno — {0} objekata bez cijene": "neúplné — {0} objektů bez ceny",
+ "prikaži više": "zobrazit více",
+ "prikaži manje": "zobrazit méně",
+ "Točno": "Správně",
+ "Sati su točni — ne upozoravaj više": "Hodiny jsou správně — už neupozorňovat",
+ "cijena / h": "cena / h",
+ "po satu": "za hodinu",
 };

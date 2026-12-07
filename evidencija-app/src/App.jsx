@@ -1080,6 +1080,7 @@ async function fetchAll(isAdmin) {
   const billMap = Object.fromEntries(billing.map((b) => [b.object_id, { rate: Number(b.bill_rate) || 0, cur: b.bill_currency === "CZK" ? "CZK" : "EUR", budget: Number(b.monthly_budget) || 0 }]));
   // fiksne mjesečne plaće ureda (RLS: samo admin)
   let officeSalaries = [], officePaid = [], mzdyInfo = [], selfPayMonths = [], selfPayPaid = [];
+  const mzdyAliases = {};
   if (isAdmin) {
     const [spm, spp] = await Promise.all([supabase.from("self_pay_months").select("*").order("month"),
       supabase.from("self_pay_paid").select("*").is("deleted_at", null).order("pay_date")]);
@@ -1087,6 +1088,8 @@ async function fetchAll(isAdmin) {
       zdrav: Number(r.zdrav) || 0, soc: Number(r.soc) || 0, dan: Number(r.dan) || 0, pojist: Number(r.pojist) || 0, total: Number(r.total) || 0,
       linkedWorkerId: r.linked_worker_id || "" }));
     if (!spp.error) selfPayPaid = (spp.data || []).map((r) => ({ id: r.id, workerId: r.worker_id, month: r.month, amount: Number(r.amount) || 0, date: r.pay_date }));
+    const ma = await supabase.from("mzdy_aliases").select("name_key,worker_id");
+    if (!ma.error) (ma.data || []).forEach((r) => { mzdyAliases[r.name_key] = r.worker_id; });
     const mi = await supabase.from("mzdy_info").select("*").order("month");
     if (!mi.error) mzdyInfo = (mi.data || []).map((r) => ({ workerId: r.worker_id, month: r.month, kat: r.kat || "", hours: Number(r.hours) || 0,
       days: Number(r.days) || 0, fondHours: Number(r.fond_hours) || 0, tarif: Number(r.tarif) || 0, hruba: Number(r.hruba) || 0, dobirka: Number(r.dobirka) || 0 }));
@@ -1099,7 +1102,7 @@ async function fetchAll(isAdmin) {
   }
 
   const out = {
-    mzdyInfo,
+    mzdyInfo, mzdyAliases,
     workers: (workers.data || []).map((w) => ({
       id: w.id, name: w.name, phone: w.phone || "", rate: Number(w.base_rate) || 0,
       objectId: w.object_id || "", note: w.note || "", archived: !!w.archived, archivedDate: w.archived_date || "",
@@ -1117,7 +1120,7 @@ async function fetchAll(isAdmin) {
     logs: (logs.data || []).map((l) => ({
       id: l.id, workerId: l.worker_id, objectId: l.object_id || "", date: l.work_date,
       from: l.from_t || "", to: l.to_t || "", hours: Number(l.hours), monthly: !!l.monthly, note: l.note || "",
-      createdBy: l.created_by || "", position: l.position || "",
+      createdBy: l.created_by || "", position: l.position || "", hoursConfirmed: !!l.hours_confirmed,
     })),
     payments: (payments.data || []).map((p) => ({
       id: p.id, workerId: p.worker_id || "", objectId: p.object_id || "", date: p.pay_date, type: p.type,
@@ -1453,6 +1456,7 @@ export default function App() {
     setPosition: (w, position) => act(() => upd("workers", w.id, { position }),
       `Postavio poziciju radniku ${w.name}: ${position || "—"}`),
     delWorker: (w) => act(() => softDel("workers", w.id), `Obrisao radnika: ${w.name}`),
+    confirmLogHours: (l, wName) => act(() => upd("work_logs", l.id, { hours_confirmed: true }), `Potvrdio da su sati točni: ${wName || ""} ${fmtH(l.hours)} (${l.monthly ? l.date.slice(0, 7) : l.date})`),
     // brzi unos podatka koji nedostaje (Danas → Podaci koji nedostaju); dira samo jedno polje
     setWorkerField: (w, field, value) => {
       const col = { permitExpiry: "permit_expiry", phone: "phone", position: "position" }[field];
@@ -2315,7 +2319,7 @@ function HomeTop({ data, admin, profile, goTab, openPanel, wide }) {
   const warns = expiryWarnings(data.workers, data.settings?.expiry_warn_days, data.workerDocs);
   const pendingN = admin ? (data.payouts || []).filter((p) => !p.approved).length : 0;
   const overdueInv = admin ? overdueInvoices(data) : [];
-  const todo = warns.length + pendingN + (data.newCandidates || 0) + overdueInv.length;
+  const todo = attentionCount(data, admin);
   const urgent = warns.filter((w) => w.past).length;
   let profit = 0, rev = 0;
   if (admin) data.objects.forEach((o) => { const p = objMonthProfit(data, o, mk); profit += p.profitKc; rev += p.revKc; });
@@ -4743,6 +4747,18 @@ const allInvoicesForPay = (data) => {
   return [...out, ...inn];
 };
 const overdueInvoices = (data) => allInvoicesForPay(data).filter((r) => invPayState(r.inv).overdue);
+// isti broj na kartici "Treba riješiti" i u traci "X stvari traže pažnju danas"
+function attentionCount(data, admin) {
+  const today = todayISO();
+  const dueRem = (data.reminders || []).filter((r) => !r.done && r.dueDate && r.dueDate <= today).length;
+  const pastWarns = expiryWarnings(data.workers, data.settings?.expiry_warn_days, data.workerDocs).filter((w) => w.past).length;
+  if (!admin) return dueRem + pastWarns;
+  const pending = (data.payouts || []).filter((p) => !p.approved).length;
+  const vat = vatSummary(data, prevMonthKey(curMonth()));
+  const vatDays = vat ? daysUntil(vat.due) : null;
+  const vatDue = vat && (vat.out.length || vat.inn.length) && vatDays >= -10 && vatDays <= 5 && vat.payable > 0 ? 1 : 0;
+  return dueRem + pastWarns + pending + overdueInvoices(data).length + (data.newCandidates || 0) + vatDue;
+}
 
 async function openStorageFile(path) {
   const w = window.open("", "_blank");
@@ -5507,6 +5523,18 @@ function TodaySection({ icon, title, count, tone = "amber", children, items, ren
   );
 }
 
+// dugi tekst (npr. podsjetnik s popisom imena) → 2 reda + "prikaži više"
+function ClampText({ text, style, max = 160 }) {
+  const [open, setOpen] = useState(false);
+  const long = String(text || "").length > max;
+  return (
+    <div style={style}>
+      <span style={!open && long ? { display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" } : undefined}>{text}</span>
+      {long && <button onClick={(e) => { e.stopPropagation(); setOpen(!open); }} style={{ border: "none", background: "none", padding: 0, color: S.blue, fontWeight: 700, fontSize: 12, cursor: "pointer" }}>{open ? tr("prikaži manje") : tr("prikaži više")}</button>}
+    </div>
+  );
+}
+
 function TodayRow({ left, right, onClick, sub }) {
   return (
     <div onClick={onClick} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0", borderTop: `1px solid ${S.line}`, fontSize: 13.5, cursor: onClick ? "pointer" : "default" }}>
@@ -5557,7 +5585,7 @@ function TodayTab({ data, api, admin, onOpenWorker, onOpenObject, openAdminPanel
   // sumnjivi unosi (zadnja 4 mjeseca)
   const since = addDaysISO(today, -122);
   const recent = data.logs.filter((l) => l.date >= since);
-  const suspicious = recent.filter((l) => (l.monthly ? l.hours > MONTH_HOURS_WARN : isDayHoursSuspicious(l.hours)))
+  const suspicious = recent.filter((l) => !l.hoursConfirmed && (l.monthly ? l.hours > MONTH_HOURS_WARN : isDayHoursSuspicious(l.hours)))
     .sort((a, b) => b.date.localeCompare(a.date));
   const byDay = {};
   recent.filter((l) => !l.monthly).forEach((l) => { const k = l.workerId + "|" + l.date; (byDay[k] = byDay[k] || []).push(l); });
@@ -5573,7 +5601,10 @@ function TodayTab({ data, api, admin, onOpenWorker, onOpenObject, openAdminPanel
   const vatDays = vat ? daysUntil(vat.due) : null;
   const showVat = admin && vat && (vat.out.length || vat.inn.length) && vatDays >= -10;
 
-  const urgentCount = (showVat && vatDays <= 5 && vat.payable > 0 ? 1 : 0) + dueRem.length + warns.filter((w) => w.past).length + (admin ? pending.length : 0);
+  const urgentCount = attentionCount(data, admin);
+  // dok prošli mjesec nije zatvoren, kartica zatvaranja stoji na vrhu
+  const closeObjs = admin ? monthCloseObjects(data, prevMo) : [];
+  const closeAll = closeObjs.length > 0 && closeObjs.every((o) => (data.monthClose || []).some((c) => c.month === prevMo && c.objectId === o.id && c.step === "done"));
   const nothing = !admin && !showVat && !dueRem.length && !warns.length && !(admin && (pending.length || notProposedPrev)) && !missingHours.length && !suspicious.length && !dups.length;
   if (closing) return <MonthClose data={data} api={api} initialMonth={prevMo} onClose={() => setClosing(false)}
     onOpenObject={onOpenObject} onOpenWorker={onOpenWorker} goTab={goTab} openAdminPanel={openAdminPanel} />;
@@ -5587,6 +5618,8 @@ function TodayTab({ data, api, admin, onOpenWorker, onOpenObject, openAdminPanel
         </div>
       </Card>
 
+      {admin && !closeAll && <MonthCloseCard data={data} mo={prevMo} onStart={() => setClosing(true)} />}
+
       {admin && (
         <TodaySection icon="📌" title={tr("Podsjetnici")} count={dueRem.length ? `${dueRem.length} danas` : undefined} tone={dueRem.length ? "red" : "blue"}
           items={[...reminders].sort((x, y) => (x.dueDate || "9999").localeCompare(y.dueDate || "9999"))} limit={6}
@@ -5595,7 +5628,7 @@ function TodayTab({ data, api, admin, onOpenWorker, onOpenObject, openAdminPanel
             return (
               <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0", borderTop: `1px solid ${S.line}`, fontSize: 13.5 }}>
                 <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: due ? 700 : 500 }}>{r.text}</div>
+                  <ClampText text={r.text} style={{ fontWeight: due ? 700 : 500 }} />
                   {r.dueDate && <div style={{ fontSize: 12, color: late ? S.red : due ? S.amber : S.sub }}>{late ? tr("kasni · ") : due ? tr("danas · ") : ""}{fmtDate(r.dueDate)}</div>}
                 </div>
                 <button onClick={() => api.toggleReminder(r, true)} title={tr("Gotovo")} style={{ background: S.greenSoft, border: "none", color: S.green, fontWeight: 800, borderRadius: 8, padding: "5px 10px", cursor: "pointer" }}>✓</button>
@@ -5636,7 +5669,7 @@ function TodayTab({ data, api, admin, onOpenWorker, onOpenObject, openAdminPanel
         </TodaySection>
       )}
 
-      {admin && <MonthCloseCard data={data} mo={prevMo} onStart={() => setClosing(true)} />}
+      {admin && closeAll && <MonthCloseCard data={data} mo={prevMo} onStart={() => setClosing(true)} />}
 
       {showVat && (
         <TodaySection icon="🧾" title={tr("DPH za {0}", prevMoLabel)} tone={vatDays < 0 ? "red" : vatDays <= 5 ? "amber" : "blue"}
@@ -5672,7 +5705,11 @@ function TodayTab({ data, api, admin, onOpenWorker, onOpenObject, openAdminPanel
           render={(x) => x.kind === "big" ? (
             <TodayRow key={"b" + x.l.id} left={wName(x.l.workerId)} onClick={() => onOpenWorker(x.l.workerId)}
               sub={`${x.l.monthly ? "mjesečni zbroj iznad " + MONTH_HOURS_WARN + " h" : "jedan dan, više od " + DAY_HOURS_WARN + " h — možda je trebao biti mjesečni zbroj"} · ${oName(x.l.objectId)}`}
-              right={<><b style={{ color: S.amber }}>{fmtH(x.l.hours)}</b><br />{x.l.monthly ? x.l.date.slice(0, 7) : fmtDate(x.l.date)}</>} />
+              right={<span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                <span><b style={{ color: S.amber }}>{fmtH(x.l.hours)}</b><br />{x.l.monthly ? x.l.date.slice(0, 7) : fmtDate(x.l.date)}</span>
+                {admin && <button onClick={(e) => { e.stopPropagation(); api.confirmLogHours(x.l, wName(x.l.workerId)); }} title={tr("Sati su točni — ne upozoravaj više")}
+                  style={{ border: `1px solid ${S.green}`, background: "#fff", color: S.green, borderRadius: 99, padding: "4px 9px", fontSize: 12, fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}>✓ {tr("Točno")}</button>}
+              </span>} />
           ) : (
             <TodayRow key={"d" + x.a[0].id} left={wName(x.a[0].workerId)} onClick={() => onOpenWorker(x.a[0].workerId)}
               sub={tr("{0} unosa za isti dan ({1}) — možda duplikat", x.a.length, x.a.map((l) => fmtH(l.hours)).join(" + "))}
@@ -5694,7 +5731,7 @@ function TodayTab({ data, api, admin, onOpenWorker, onOpenObject, openAdminPanel
               suggestions={field === "position" ? [...new Set(data.workers.map((w) => (w.position || "").trim()).filter(Boolean))].sort() : []} />
           ))}
           {noPrice.length > 0 && (
-            <MissingList list={noPrice} label={tr("objekata bez cijene naplate")} oName={() => ""} onOpenWorker={onOpenObject} isObject />
+            <MissingList list={noPrice} label={tr("objekata bez cijene naplate")} oName={() => ""} onOpenWorker={onOpenObject} isObject field="billRate" api={api} />
           )}
         </TodaySection>
       )}
@@ -5710,19 +5747,21 @@ function MissingList({ list, label, oName, onOpenWorker, isObject, field, api, s
   const [vals, setVals] = useState({});
   const [saved, setSaved] = useState({});
   const [busyId, setBusyId] = useState("");
-  const canQuick = !isObject && field && api?.setWorkerField;
+  const canQuick = field === "billRate" ? !!api?.setBillRate : (!isObject && field && api?.setWorkerField);
   // pozicije koje već postoje — za brzi odabir
   const posOptions = field === "position" ? suggestions : [];
   const save = async (x) => {
     const v = (vals[x.id] || "").trim();
     if (!v) return;
     setBusyId(x.id);
-    const ok = await api.setWorkerField(x, field, v);
+    const ok = field === "billRate"
+      ? (parseNum(v) > 0 ? await api.setBillRate(x, parseNum(v), x.billCur) : false)
+      : await api.setWorkerField(x, field, v);
     setBusyId("");
     if (ok !== false) setSaved((s) => ({ ...s, [x.id]: v }));
   };
-  const inputType = field === "permitExpiry" ? "date" : field === "phone" ? "tel" : "text";
-  const placeholder = field === "phone" ? "+420 …" : field === "position" ? tr("npr. pokojská, kuchyň") : "";
+  const inputType = field === "permitExpiry" ? "date" : field === "phone" ? "tel" : field === "billRate" ? "number" : "text";
+  const placeholder = field === "phone" ? "+420 …" : field === "position" ? tr("npr. pokojská, kuchyň") : field === "billRate" ? tr("cijena / h") : "";
   const left = list.filter((x) => !saved[x.id]);
   return (
     <div style={{ borderTop: `1px solid ${S.line}`, padding: "7px 0" }}>
@@ -5743,8 +5782,8 @@ function MissingList({ list, label, oName, onOpenWorker, isObject, field, api, s
           {(quick ? left : list).map((x) => quick ? (
             <div key={x.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 0 5px 8px", fontSize: 13 }}>
               <span style={{ flex: "1 1 40%", minWidth: 0 }}>
-                <span onClick={() => onOpenWorker(x.id)} style={{ display: "block", color: S.blue, fontWeight: 600, cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.name} ›</span>
-                <span style={{ display: "block", color: S.sub, fontSize: 11.5 }}>{oName(x.objectId)}</span>
+                <span onClick={() => onOpenWorker(x.id)} style={{ display: "block", color: S.blue, fontWeight: 600, cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{isObject ? `${FLAG[x.country] || ""} ${x.name}` : x.name} ›</span>
+                <span style={{ display: "block", color: S.sub, fontSize: 11.5 }}>{isObject ? `${x.billCur || ""} ${tr("po satu")}` : oName(x.objectId)}</span>
               </span>
               <input type={inputType} value={vals[x.id] || ""} placeholder={placeholder} list={posOptions.length ? "pos-opts" : undefined}
                 onChange={(e) => setVals((s) => ({ ...s, [x.id]: e.target.value }))}
@@ -11240,7 +11279,8 @@ function ReportTab({ data, api, admin, onOpenWorker }) {
       const mo = Object.entries(monthCounts).sort((a, b) => b[1] - a[1])[0][0];
       const officeWs = (data.office && data.office.workers) || [];
       const selfWs = ((data.selfPay && data.selfPay.workers) || []).filter((w) => !w.archived);
-      const aliases = lsGet(MZDY_ALIAS_KEY, {});
+      // zapamćeni parovi: baza (vrijedi na svim uređajima) + stari iz ovog preglednika
+      const aliases = { ...lsGet(MZDY_ALIAS_KEY, {}), ...(data.mzdyAliases || {}) };
       const byAlias = (list, name) => { const id = aliases[mzdyAliasKey(name)]; return id ? list.find((w) => w.id === id) || null : null; };
       const rows = [...people.values()].map((p) => {
         const sw = byAlias(selfWs, p.name) || (byAlias(data.workers, p.name) || byAlias(officeWs, p.name) ? null : matchWorkerFuzzy(selfWs, p.name));
@@ -11289,7 +11329,9 @@ function ReportTab({ data, api, admin, onOpenWorker }) {
     const nextMonth20 = (() => { const d = new Date(yy, mm, 20); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-20`; })();
     const rows = mzdyReview.rows.filter((r) => r.include && r.workerId && !r.locked);
     const missing = [...new Set(mzdyReview.rows.filter((r) => !r.workerId).map((r) => fixPdfName(r.rawName)))];
-    { const al = lsGet(MZDY_ALIAS_KEY, {}); mzdyReview.rows.forEach((r) => { if (r.workerId) al[mzdyAliasKey(r.rawName)] = r.workerId; }); lsSet(MZDY_ALIAS_KEY, al); }
+    const aliasRows = [...new Map(mzdyReview.rows.filter((r) => r.workerId).map((r) => [mzdyAliasKey(r.rawName), r.workerId])).entries()]
+      .filter(([k, id]) => k && (data.mzdyAliases || {})[k] !== id)
+      .map(([name_key, worker_id]) => ({ name_key, worker_id, updated_at: new Date().toISOString() }));
     if (!rows.length && !(mzdyReview.addReminders && mzdyReview.prikazy.length) && !(mzdyReview.remindMissing && missing.length)) { setMzdyErr(tr("Ništa nije odabrano za spremanje.")); return; }
     setMzdyBusy(true); setMzdyErr("");
     const uid = api.uid();
@@ -11308,6 +11350,7 @@ function ReportTab({ data, api, admin, onOpenWorker }) {
         hours: r.src.hours || 0, days: r.src.days || 0, fond_hours: r.src.fondHours || 0, tarif: r.src.tarif || 0, hruba: r.src.hruba || 0,
         dobirka: r.src.dobirka || 0, created_by: uid, updated_at: new Date().toISOString() }));
       if (info.length) { const { error } = await supabase.from("mzdy_info").upsert(info, { onConflict: "worker_id,month" }); if (error) throw error; }
+      if (aliasRows.length) { const { error } = await supabase.from("mzdy_aliases").upsert(aliasRows, { onConflict: "name_key" }); if (error) throw error; }
       for (const r of rows.filter((x) => x.office)) await saveMzdyOfficeRow(data, r, mo, lastDay, `Mzdy PDF ${String(mm).padStart(2, "0")}/${yy}`, uid);
       for (const r of rows.filter((x) => x.selfPay)) await saveSelfPayRow(data, r, mo, lastDay, uid);
       for (const r of rows.filter((x) => !x.office && !x.selfPay)) {

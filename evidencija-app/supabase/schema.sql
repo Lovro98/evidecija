@@ -1088,3 +1088,17 @@ create table if not exists public.mzdy_info (
 );
 alter table public.mzdy_info enable row level security;
 create policy mi_admin_all on public.mzdy_info for all using ((select public.is_admin())) with check ((select public.is_admin()));
+
+-- Potvrđeni "sumnjivi" sati (npr. > 320 h mjesečno, ali stvarno točno) — ne upozoravaj više
+alter table public.work_logs add column if not exists hours_confirmed boolean not null default false;
+
+-- Zapamćeni parovi "ime s pásky (Mzdy PDF) → radnik u aplikaciji"
+create table if not exists public.mzdy_aliases (
+  name_key text primary key,
+  worker_id uuid not null references public.workers(id) on delete cascade,
+  created_by uuid default auth.uid(),
+  updated_at timestamptz not null default now()
+);
+alter table public.mzdy_aliases enable row level security;
+drop policy if exists ma_admin_all on public.mzdy_aliases;
+create policy ma_admin_all on public.mzdy_aliases for all using ((select public.is_admin())) with check ((select public.is_admin()));
