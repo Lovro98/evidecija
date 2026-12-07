@@ -1431,6 +1431,14 @@ export default function App() {
     setPosition: (w, position) => act(() => upd("workers", w.id, { position }),
       `Postavio poziciju radniku ${w.name}: ${position || "—"}`),
     delWorker: (w) => act(() => softDel("workers", w.id), `Obrisao radnika: ${w.name}`),
+    // brzi unos podatka koji nedostaje (Danas → Podaci koji nedostaju); dira samo jedno polje
+    setWorkerField: (w, field, value) => {
+      const col = { permitExpiry: "permit_expiry", phone: "phone", position: "position" }[field];
+      const lbl = { permitExpiry: "istek dozvole", phone: "telefon", position: "pozicija" }[field];
+      if (!col) return Promise.resolve(false);
+      const v = String(value || "").trim();
+      return act(() => upd("workers", w.id, { [col]: col === "permit_expiry" ? (v || null) : v }), `Upisao ${lbl} za ${w.name}: ${v || "—"}`);
+    },
     archiveWorker: (w, on) => act(() => upd("workers", w.id, {
       archived: on, archived_date: on ? todayISO() : w.archivedDate || null, object_id: on ? null : (w.objectId || null),
     }), on ? `Označio da je ${w.name} završio s radom` : `Vratio ${w.name} u aktivne`),
@@ -2349,12 +2357,30 @@ function HomeTop({ data, admin, profile, goTab, openPanel, wide }) {
           {tile(tr("Treba riješiti"), String(todo), urgent ? `${urgent} ${tr("hitno")}` : null, todo > 0)}
         </div>
       )}
-      {overdueInv.length > 0 && (
-        <button onClick={() => openPanel("invoices")} className="c-in" style={{ width: "100%", textAlign: "left", marginTop: 12, background: S.red, color: "#fff", border: "none", borderRadius: 16, padding: "12px 14px", cursor: "pointer" }}>
-          <div style={{ fontWeight: 800, fontSize: 14.5 }}>⚠️ {tr("{0} faktura s prošlim rokom", overdueInv.length)}</div>
-          <div style={{ fontSize: 12.5, opacity: 0.9, marginTop: 2 }}>{overdueInv.slice(0, 3).map((r) => `${r.party} ${money(r.total, r.currency)}`).join(" · ")}{overdueInv.length > 3 ? " …" : ""}</div>
-        </button>
-      )}
+      {[["out", tr("Naplatiti — kupci kasne s plaćanjem"), S.red], ["in", tr("Platiti — mi kasnimo s plaćanjem"), "#B4531A"]].map(([kind, title, bg]) => {
+        const list = overdueInv.filter((r) => r.kind === kind).sort((a, b) => (invPayState(a.inv).days || 0) - (invPayState(b.inv).days || 0));
+        if (!list.length) return null;
+        const sums = {};
+        list.forEach((r) => { const c = r.currency || "CZK"; sums[c] = round2((sums[c] || 0) + (Number(r.total) || 0)); });
+        const late = (r) => { const d = -(invPayState(r.inv).days || 0); return `${d} ${tr(d === 1 ? "dan" : "dana")}`; };
+        return (
+          <button key={kind} onClick={() => openPanel("invoices")} className="c-in" style={{ width: "100%", textAlign: "left", marginTop: 12, background: bg, color: "#fff", border: "none", borderRadius: 16, padding: "12px 14px", cursor: "pointer" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "baseline" }}>
+              <div style={{ fontWeight: 800, fontSize: 14.5 }}>{kind === "out" ? "⚠️" : "⏰"} {title} ({list.length})</div>
+              <div className="num" style={{ fontWeight: 800, fontSize: 14.5, whiteSpace: "nowrap" }}>{Object.entries(sums).map(([c, v]) => money(v, c)).join(" + ")}</div>
+            </div>
+            <div style={{ fontSize: 12.5, opacity: 0.92, marginTop: 4, display: "grid", gap: 2 }}>
+              {list.slice(0, 3).map((r, i) => (
+                <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.party}{r.number ? ` · ${r.number}` : ""} · {money(r.total, r.currency)}</span>
+                  <span style={{ whiteSpace: "nowrap", fontWeight: 700 }}>{tr("kasni")} {late(r)}</span>
+                </div>
+              ))}
+              {list.length > 3 && <div>+ {list.length - 3} …</div>}
+            </div>
+          </button>
+        );
+      })}
       <div style={{ fontSize: 15, fontWeight: 800, margin: "18px 2px 10px" }}>{tr("Brze radnje")}</div>
       <div style={{ display: "grid", gridTemplateColumns: `repeat(${admin ? 4 : 3}, minmax(0, 1fr))`, gap: 8 }}>
         {action("clock", tr("Upiši sate"), () => goTab("sati"))}
@@ -5632,11 +5658,12 @@ function TodayTab({ data, api, admin, onOpenWorker, onOpenObject, openAdminPanel
         <TodaySection icon="🧩" title={tr("Podaci koji nedostaju")} tone="blue">
           <div style={{ fontSize: 12, color: S.sub, marginBottom: 6 }}>{tr("Bez ovoga ne rade upozorenja o isteku, kontakt ni naplata po poziciji.")}</div>
           {[
-            [noDocs, "bez datuma isteka dozvole/ugovora"],
-            [noPhone, "bez broja telefona"],
-            [noPos, "bez pozicije"],
-          ].filter(([list]) => list.length).map(([list, label]) => (
-            <MissingList key={label} list={list} label={label} oName={oName} onOpenWorker={onOpenWorker} />
+            [noDocs, "bez datuma isteka dozvole/ugovora", "permitExpiry"],
+            [noPhone, "bez broja telefona", "phone"],
+            [noPos, "bez pozicije", "position"],
+          ].filter(([list]) => list.length).map(([list, label, field]) => (
+            <MissingList key={label} list={list} label={label} oName={oName} onOpenWorker={onOpenWorker} field={field} api={api}
+              suggestions={field === "position" ? [...new Set(data.workers.map((w) => (w.position || "").trim()).filter(Boolean))].sort() : []} />
           ))}
           {noPrice.length > 0 && (
             <MissingList list={noPrice} label={tr("objekata bez cijene naplate")} oName={() => ""} onOpenWorker={onOpenObject} isObject />
@@ -5649,22 +5676,64 @@ function TodayTab({ data, api, admin, onOpenWorker, onOpenObject, openAdminPanel
   );
 }
 
-function MissingList({ list, label, oName, onOpenWorker, isObject }) {
+function MissingList({ list, label, oName, onOpenWorker, isObject, field, api, suggestions = [] }) {
   const [open, setOpen] = useState(false);
+  const [quick, setQuick] = useState(false);
+  const [vals, setVals] = useState({});
+  const [saved, setSaved] = useState({});
+  const [busyId, setBusyId] = useState("");
+  const canQuick = !isObject && field && api?.setWorkerField;
+  // pozicije koje već postoje — za brzi odabir
+  const posOptions = field === "position" ? suggestions : [];
+  const save = async (x) => {
+    const v = (vals[x.id] || "").trim();
+    if (!v) return;
+    setBusyId(x.id);
+    const ok = await api.setWorkerField(x, field, v);
+    setBusyId("");
+    if (ok !== false) setSaved((s) => ({ ...s, [x.id]: v }));
+  };
+  const inputType = field === "permitExpiry" ? "date" : field === "phone" ? "tel" : "text";
+  const placeholder = field === "phone" ? "+420 …" : field === "position" ? tr("npr. pokojská, kuchyň") : "";
+  const left = list.filter((x) => !saved[x.id]);
   return (
     <div style={{ borderTop: `1px solid ${S.line}`, padding: "7px 0" }}>
       <div onClick={() => setOpen(!open)} style={{ display: "flex", justifyContent: "space-between", cursor: "pointer", fontSize: 13.5 }}>
-        <span><b className="num">{list.length}</b> {isObject ? label : tr("radnika {0}", label)}</span>
+        <span><b className="num">{left.length}</b> {isObject ? label : tr("radnika {0}", label)}</span>
         <span style={{ color: S.blue, fontWeight: 700 }}>{open ? "▲" : "▼"}</span>
       </div>
+      {open && canQuick && (
+        <div style={{ display: "flex", gap: 6, margin: "6px 0 2px 8px" }}>
+          <button onClick={() => setQuick(!quick)} style={{ border: `1px solid ${S.green}`, background: quick ? S.green : "#fff", color: quick ? "#fff" : S.green, borderRadius: 99, padding: "4px 12px", fontSize: 12.5, fontWeight: 800, cursor: "pointer" }}>
+            {quick ? tr("Gotovo") : tr("✏️ Brzi unos")}
+          </button>
+          {quick && <span style={{ fontSize: 12, color: S.sub, alignSelf: "center" }}>{tr("Upiši i pritisni Enter ili ✓ — radnik nestaje s popisa.")}</span>}
+        </div>
+      )}
       {open && (
-        <div style={{ maxHeight: 260, overflowY: "auto", marginTop: 4 }}>
-          {list.map((x) => (
-            <div key={x.id} onClick={() => onOpenWorker(x.id)} style={{ display: "flex", justifyContent: "space-between", padding: "5px 0 5px 8px", fontSize: 13, cursor: "pointer" }}>
-              <span style={{ color: S.blue, fontWeight: 600 }}>{isObject ? `${FLAG[x.country] || ""} ${x.name}` : x.name} ›</span>
+        <div style={{ maxHeight: quick ? 420 : 260, overflowY: "auto", marginTop: 4 }}>
+          {(quick ? left : list).map((x) => quick ? (
+            <div key={x.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 0 5px 8px", fontSize: 13 }}>
+              <span style={{ flex: "1 1 40%", minWidth: 0 }}>
+                <span onClick={() => onOpenWorker(x.id)} style={{ display: "block", color: S.blue, fontWeight: 600, cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.name} ›</span>
+                <span style={{ display: "block", color: S.sub, fontSize: 11.5 }}>{oName(x.objectId)}</span>
+              </span>
+              <input type={inputType} value={vals[x.id] || ""} placeholder={placeholder} list={posOptions.length ? "pos-opts" : undefined}
+                onChange={(e) => setVals((s) => ({ ...s, [x.id]: e.target.value }))}
+                onKeyDown={(e) => { if (e.key === "Enter") save(x); }}
+                style={{ flex: "1 1 45%", minWidth: 0, padding: "7px 9px", border: `1px solid ${S.line}`, borderRadius: 10, fontSize: 13.5 }} />
+              <button onClick={() => save(x)} disabled={busyId === x.id || !(vals[x.id] || "").trim()} aria-label={tr("Spremi")}
+                style={{ width: 34, height: 34, flex: "0 0 auto", borderRadius: 10, border: "none", background: (vals[x.id] || "").trim() ? S.green : "#DDE3DE", color: "#fff", fontWeight: 800, cursor: "pointer" }}>
+                {busyId === x.id ? "…" : "✓"}
+              </button>
+            </div>
+          ) : (
+            <div key={x.id} onClick={() => onOpenWorker(x.id)} style={{ display: "flex", justifyContent: "space-between", padding: "5px 0 5px 8px", fontSize: 13, cursor: "pointer", opacity: saved[x.id] ? 0.45 : 1 }}>
+              <span style={{ color: S.blue, fontWeight: 600 }}>{isObject ? `${FLAG[x.country] || ""} ${x.name}` : x.name} {saved[x.id] ? "✓" : "›"}</span>
               {!isObject && <span style={{ color: S.sub, fontSize: 12 }}>{oName(x.objectId)}</span>}
             </div>
           ))}
+          {posOptions.length > 0 && <datalist id="pos-opts">{posOptions.map((p) => <option key={p} value={p} />)}</datalist>}
         </div>
       )}
     </div>

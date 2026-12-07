@@ -1040,4 +1040,10 @@ export const TR_CS = {
  "Imaš nespremljene promjene na {0} koverti. Zatvoriti bez spremanja?": "Máte neuložené změny na {0} obálkách. Zavřít bez uložení?",
  "{0}: upiši iznos veći od 0 (ili obriši stavku).": "{0}: zadejte částku větší než 0 (nebo položku smažte).",
  "Soc.-zdr. može mijenjati samo admin.": "Soc.-zdr. může měnit jen admin.",
+ "Naplatiti — kupci kasne s plaćanjem": "Vymáhat — odběratelé jsou po splatnosti",
+ "Platiti — mi kasnimo s plaćanjem": "Zaplatit — jsme po splatnosti",
+ "kasni": "po splatnosti",
+ "✏️ Brzi unos": "✏️ Rychlé doplnění",
+ "Upiši i pritisni Enter ili ✓ — radnik nestaje s popisa.": "Zadejte a stiskněte Enter nebo ✓ — pracovník zmizí ze seznamu.",
+ "npr. pokojská, kuchyň": "např. pokojská, kuchyň",
 };

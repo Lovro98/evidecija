@@ -1066,4 +1066,10 @@ export const TR_UK = {
  "Imaš nespremljene promjene na {0} koverti. Zatvoriti bez spremanja?": "Є незбережені зміни на {0} конвертах. Закрити без збереження?",
  "{0}: upiši iznos veći od 0 (ili obriši stavku).": "{0}: введіть суму більше 0 (або видаліть позицію).",
  "Soc.-zdr. može mijenjati samo admin.": "Соц.-здр. може змінювати лише адмін.",
+ "Naplatiti — kupci kasne s plaćanjem": "Стягнути — клієнти прострочили оплату",
+ "Platiti — mi kasnimo s plaćanjem": "Сплатити — ми прострочили оплату",
+ "kasni": "прострочено",
+ "✏️ Brzi unos": "✏️ Швидке заповнення",
+ "Upiši i pritisni Enter ili ✓ — radnik nestaje s popisa.": "Введіть і натисніть Enter або ✓ — працівник зникне зі списку.",
+ "npr. pokojská, kuchyň": "напр. покоївка, кухня",
 };
